@@ -2392,20 +2392,27 @@ class TestDynamicPhoneticWakeGate(unittest.IsolatedAsyncioTestCase):
             "Okay Nabu, Who Nabu? What do you think about weather?",
         )
 
-        # 2. Negative control (18:12:20): Layer 1 hallucinated "Mr. Clemens." on 2.0s slice,
-        #    but full utterance is bystander chatter ("Ian Stridham. Campfire. I think I did.")
-        stt_proxy._verified_wake_transcripts[sat_id] = ("Mr. Clemens.", time.monotonic())
-        self.mock_client.classify_addressing = AsyncMock(
-            return_value=(CHOICE_AMBIENT, 0.0, 12.0)
-        )
-        user_input.text = "Ian Stridham. Campfire. I think I did."
-        with patch.object(conv_entity, "_notify_wake_word_verified", new_callable=AsyncMock) as mock_notify, \
-             patch.object(conv_entity, "_delegate_downstream", new_callable=AsyncMock) as mock_del2:
-            res2 = await conv_entity.async_process(user_input)
+        # 2. Negative control (18:12:20 & 17:56:54): Layer 1 hallucinated or false-verified on 2.0s slice,
+        #    but full utterance re-decoded the opening 2.0s into unrelated bystander chatter.
+        #    Even though classify_drift_side_effect would return CHOICE_ADDRESSED if "Okay Nabu," were prepended,
+        #    is_preroll_wake_retained must block prefix forgery when the full transcript no longer resembles the wake word.
+        for bystander_text in (
+            "Ian Stridham. Campfire. I think I did.",
+            "Packing up the point. Yeah. I want to be bad. What kind of name is that? Um for flagulation.",
+        ):
+            stt_proxy._verified_wake_transcripts[sat_id] = ("Okay Nabu.", time.monotonic())
+            self.mock_client.classify_addressing = AsyncMock(
+                side_effect=classify_drift_side_effect
+            )
+            user_input.text = bystander_text
+            with patch.object(conv_entity, "_notify_wake_word_verified", new_callable=AsyncMock) as mock_notify, \
+                 patch.object(conv_entity, "_delegate_downstream", new_callable=AsyncMock) as mock_del2:
+                res2 = await conv_entity.async_process(user_input)
 
-        mock_notify.assert_not_called()
-        mock_del2.assert_not_called()
-        self.assertEqual(res2.response.speech["plain"]["speech"], "")
+            self.assertEqual(self.mock_client.classify_addressing.await_count, 1)
+            mock_notify.assert_not_called()
+            mock_del2.assert_not_called()
+            self.assertEqual(res2.response.speech["plain"]["speech"], "")
 
     async def test_no_tts_downstream_response_and_idle_wake_do_not_leak_followup(self):
         """Downstream response with empty TTS speech does not register follow-up, and waking from Idle/Streaming Speech clears stale follow-up."""

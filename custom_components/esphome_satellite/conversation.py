@@ -43,6 +43,7 @@ from .const import (
     DOMAIN,
     _normalize_phrase,
     expand_wake_phrase,
+    is_preroll_wake_retained,
     is_wake_and_pause_turn,
     make_followup_prompt,
     make_initial_prompt,
@@ -241,6 +242,7 @@ class ESPHomeSatelliteGatekeeperEntity(ConversationEntity):
             not is_followup
             and verified_wake_prefix
             and (choice not in (CHOICE_ADDRESSED, "addressed") or confidence < threshold)
+            and is_preroll_wake_retained(eval_text, target_ww, all_aliases)
         ):
             canonical_prefix = target_ww.strip() if target_ww and target_ww.strip() else verified_wake_prefix
             combined_text = f"{canonical_prefix}, {eval_text}".strip()

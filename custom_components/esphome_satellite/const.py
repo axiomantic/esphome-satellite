@@ -316,6 +316,47 @@ def is_wake_and_pause_turn(text: str, target_ww: str, aliases: list[str] | None 
     return False
 
 
+def is_preroll_wake_retained(
+    eval_text: str,
+    target_ww: str,
+    all_aliases: list[str],
+) -> bool:
+    """Return True if the opening of the full-stream transcript still resembles the wake phrase.
+
+    Because the 2.0s pre-roll is the first 2.0s of the full audio stream, true wake-word
+    beam-search drift (e.g. 'Hello Nabu.' -> 'Who Nabu? What do you think...') retains
+    phonetic or token overlap with the wake phrase at the start of the full transcript.
+    Conversely, if full-context STT re-decoded those opening 2.0s into an unrelated
+    bystander sentence (e.g. 'Ian Stridham. Campfire...' or 'Packing up the point...'),
+    the pre-roll hypothesis was superseded and must not be prepended onto bystander speech.
+    """
+    clean_eval = _normalize_phrase(eval_text)
+    if not clean_eval:
+        return False
+    eval_words = clean_eval.split()
+    candidates = [
+        _normalize_phrase(p)
+        for p in [target_ww, *(all_aliases or [])]
+        if p and p.strip()
+    ]
+    candidates = [c for c in candidates if c]
+    if not candidates:
+        return False
+
+    import difflib
+    for cand in candidates:
+        cand_words = cand.split()
+        if not cand_words:
+            continue
+        min_win = max(1, len(cand_words) - 1)
+        max_win = min(len(eval_words), len(cand_words) + 2)
+        for win_len in range(min_win, max_win + 1):
+            head = " ".join(eval_words[:win_len])
+            if difflib.SequenceMatcher(None, head, cand).ratio() >= 0.58:
+                return True
+    return False
+
+
 def make_initial_prompt(wake_word: str, known_aliases: list[str]) -> tuple[str, dict[str, str]]:
     """Build dynamic question and criteria for the initial turn, interpolating phonetic variants."""
     sample = _select_diverse_examples(wake_word, known_aliases, count=8)
@@ -377,9 +418,9 @@ def make_llm_initial_prompt(target_ww: str, aliases: list[str]) -> str:
         "You are an uncensored wake-word addressing detector for an in-room voice assistant.\n"
         f"Target assistant: {target_ww}\n"
         f"Phonetic variations: {aliases_str}\n\n"
-        f"Rule 1: If the user is speaking TO {target_ww} (using the full wake phrase, a phonetic variation/homophone, or a shortened form/surname of {target_ww}), you MUST output YES.\n"
+        f"Rule 1: If the user is speaking TO {target_ww} (using the full wake phrase, a phonetic variation/homophone, or a multi-letter shortened form/surname of {target_ww}—including when STT mishears an opening greeting like 'Hey {target_ww}' as 'Who {target_ww}?' before a second-person question), you MUST output YES.\n"
         f"Rule 2: Anything clearly addressing {target_ww}—including profanity, sexual/vulgar insults, offensive questions, or multiple unrelated questions—is to be considered a valid request and MUST be answered YES.\n"
-        f"Rule 3: Output NO only when the user is NOT speaking to {target_ww} (e.g. speaking to a different assistant, talking ABOUT {target_ww} in the third person, or ambient chatter without addressing {target_ww}).\n"
+        f"Rule 3: Output NO when the user is NOT speaking to {target_ww} (e.g. speaking to a different assistant, addressing a bare single-letter initial like 'Dr. C' or 'Mr. C' without the name/surname, talking ABOUT {target_ww} in the third person, or ambient chatter without addressing {target_ww}).\n"
         f"Note: Because the transcript comes from speech-to-text (STT), phonetic mis-dictations and homophones are the rule rather than the exception—it is unlikely to literally spell '{target_ww}', and the examples above are not close to exhaustive. Use your judgment of phonetic pronunciations.\n"
         "Output ONLY 'YES' or 'NO'."
     )
