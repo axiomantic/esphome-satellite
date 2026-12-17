@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-11-28
+
+### Fixed
+- **Layer-2 Pre-Roll Wake Retention Guard (`const.py`, `conversation.py`)**: Added `is_preroll_wake_retained` so canonical-prefix STT drift recovery only applies when the opening of the full-stream transcript still retains phonetic or token similarity with the wake phrase, preventing unrelated bystander conversations from being prefixed and approved after false Layer-1 triggers.
+- **Single-Letter Initial Rejection & Interrogative Drift Rule (`const.py`)**: Clarified `make_llm_initial_prompt` so bare single-letter initials without the target name or surname are rejected as non-addressed speech, while common STT interrogative drift on an opening greeting before a direct second-person question is recognized.
+
 ## [0.8.5] - 2026-11-07
 
 ### Fixed

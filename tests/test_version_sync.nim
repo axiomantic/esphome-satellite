@@ -44,6 +44,12 @@ suite "Version Synchronization Invariant Suite":
       check parsed.hasKey("version")
       check parsed["version"].getStr() == expectedVersion
 
+  test "custom_components/esphome_satellite/manifest.json matches nimble":
+    let jsonText = readFile("custom_components/esphome_satellite/manifest.json")
+    let parsed = parseJson(jsonText)
+    check parsed.hasKey("version")
+    check parsed["version"].getStr() == expectedVersion
+
   test "CHANGELOG.md contains expected release section":
     let changelogText = readFile("CHANGELOG.md")
     let header = "## [" & expectedVersion & "]"
