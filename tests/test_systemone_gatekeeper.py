@@ -3199,6 +3199,69 @@ class TestDynamicPhoneticWakeGate(unittest.IsolatedAsyncioTestCase):
         # Should abort around 200 (pre-roll) + 150 (1.5s unverified timeout) = ~350 chunks, well below 600
         self.assertLess(stream_elapsed_chunks, 420)
 
+    async def test_stt_unverified_ambient_abort_dismisses_silently_without_audible_cue(self):
+        """Unverified ambient/silence aborts must never emit media_player cues or service calls."""
+        from homeassistant.components.stt import (
+            SpeechMetadata,
+            SpeechResult,
+            SpeechResultState,
+        )
+
+        mock_satellite_state = MagicMock()
+        mock_satellite_state.entity_id = "assist_satellite.kitchen"
+        mock_satellite_state.state = "listening"
+        mock_satellite_state.attributes = {"wake_word": "Okay Nabu"}
+        self.mock_hass.states.async_all = MagicMock(return_value=[mock_satellite_state])
+        self.mock_hass.services.async_call = AsyncMock()
+
+        async def downstream_chatter(metadata, stream):
+            chunks = []
+            async for chunk in stream:
+                chunks.append(chunk)
+            if len(chunks) == 1:
+                return SpeechResult(text="Background radio chatter", result=SpeechResultState.SUCCESS)
+            await asyncio.sleep(0.5)
+            return SpeechResult(text="Background radio chatter continues", result=SpeechResultState.SUCCESS)
+
+        mock_downstream = MagicMock()
+        mock_downstream.async_process_audio_stream = AsyncMock(side_effect=downstream_chatter)
+        self.mock_hass.data["stt"] = MagicMock()
+        self.mock_hass.data["stt"].get_entity = MagicMock(return_value=mock_downstream)
+        self.mock_client.classify_addressing = AsyncMock(
+            return_value=(CHOICE_AMBIENT, 0.99, 10.0)
+        )
+
+        stt_proxy = ESPHomeSatelliteSpeculativeSTT(
+            self.mock_hass,
+            self.mock_entry,
+            self.mock_client,
+            speculative_chunk_ms=500,
+        )
+
+        async def chatter_stream():
+            for _ in range(100):
+                yield b"\xc4\x09" * 1600
+                await asyncio.sleep(0.002)
+
+        async def silence_stream():
+            for _ in range(100):
+                yield b"\x00\x00" * 1600
+                await asyncio.sleep(0.002)
+
+        with patch.object(stt_proxy, "_async_save_recorded_audio", new_callable=AsyncMock):
+            res_chatter = await stt_proxy.async_process_audio_stream(
+                SpeechMetadata(), chatter_stream()
+            )
+            res_silence = await stt_proxy.async_process_audio_stream(
+                SpeechMetadata(), silence_stream()
+            )
+
+        self.assertEqual(res_chatter.result, SpeechResultState.SUCCESS)
+        self.assertEqual(res_chatter.text, "")
+        self.assertEqual(res_silence.result, SpeechResultState.SUCCESS)
+        self.assertEqual(res_silence.text, "")
+        self.mock_hass.services.async_call.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
